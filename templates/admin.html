@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}{{ t('admin') }} — YUSUF NEWS{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ t('admin') }}</h1>
+  <div>
+    <a class="btn" href="{{ url_for('admin_sync_all') }}">{{ t('sync_now') }}</a>
+    <a class="btn ghost" href="{{ url_for('admin_logout') }}">{{ t('logout') }}</a>
+  </div>
+</div>
+<section class="card stats">
+  <h2>{{ t('sync_stats') }}</h2>
+  <div class="stat-grid">
+    <div><b>{{ stats.sources }}</b><span>{{ t('sources_total') }}</span></div>
+    <div><b>{{ stats.enabled }}</b><span>{{ t('enabled') }}</span></div>
+    <div><b>{{ stats.articles }}</b><span>{{ t('articles_total') }}</span></div>
+    <div><b>{{ stats.failed }}</b><span>{{ t('failed_feeds') }}</span></div>
+  </div>
+</section>
+<section class="card">
+  <h2>{{ t('source_health') }}</h2>
+  <table class="table">
+    <thead><tr><th>{{ t('name') }}</th><th>{{ t('status') }}</th><th>{{ t('last_sync') }}</th><th>{{ t('frequency') }}</th></tr></thead>
+    <tbody>
+    {% for s in health %}
+      <tr><td>{{ s.name }}</td><td class="status {{ s.sync_status }}">{{ s.sync_status }}{% if s.sync_error %} — {{ s.sync_error }}{% endif %}</td><td dir="ltr">{{ s.last_synced_at or '—' }}</td><td>{{ s.update_frequency_minutes }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+<section class="card">
+  <h2>{% if lang=='ar' %}إضافة تصنيف مخصص{% else %}Add custom category{% endif %}</h2>
+  <form class="form" method="post" action="{{ url_for('admin_add_category') }}">
+    <div class="form-row">
+      <label>الاسم بالعربية<input name="name_ar" required maxlength="100"></label>
+      <label>English name<input name="name_en" required maxlength="100" dir="ltr"></label>
+      <label>slug<input name="slug" required maxlength="60" dir="ltr" placeholder="my-category"></label>
+    </div>
+    <button class="btn" type="submit">{{ t('save') }}</button>
+  </form>
+</section>
+<section class="card">
+  <h2>{{ t('complaints') }}</h2>
+  {% if complaints %}
+  <table class="table">
+    <thead><tr><th>{{ t('publisher_name') }}</th><th>{{ t('contact_email') }}</th><th>{{ t('status') }}</th><th></th></tr></thead>
+    <tbody>
+    {% for c in complaints %}
+      <tr>
+        <td>{{ c.publisher }}<br><small>{{ c.original_url or '' }}</small></td>
+        <td dir="ltr">{{ c.contact_email }}</td>
+        <td>{{ t(c.status) }}</td>
+        <td>
+          <a class="btn small" href="{{ url_for('complaint_status', cid=c.id, status='in_review') }}">{{ t('in_review') }}</a>
+          <a class="btn small" href="{{ url_for('complaint_status', cid=c.id, status='resolved') }}">{{ t('resolved') }}</a>
+        </td>
+      </tr>
+      <tr><td colspan="4" class="muted">{{ c.details }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">—</p>{% endif %}
+</section>
+{% endblock %}

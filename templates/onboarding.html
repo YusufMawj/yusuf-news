@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="onboarding card">
+  <h1>{{ t('onboarding_title') }}</h1>
+  <p>{{ t('onboarding_body') }}</p>
+  <a class="btn primary" href="{{ url_for('source_add') }}">{{ t('add_source') }}</a>
+</section>
+{% endblock %}

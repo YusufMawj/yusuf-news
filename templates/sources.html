@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ t('sources') }} — YUSUF NEWS{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ t('sources') }}</h1>
+  <a class="btn primary" href="{{ url_for('source_add') }}">{{ t('add_source') }}</a>
+</div>
+{% if sources %}
+<div class="source-list">
+  {% for s in sources %}
+  <div class="card source-row {{ 'disabled' if not s.enabled }}">
+    <div class="source-main">
+      <h3>{% if s.favorite %}★ {% endif %}{{ s.name }}</h3>
+      <p class="muted">{{ s.feed_url }}</p>
+      <div class="meta">
+        {% if s.country %}<span class="badge">{{ country_label(s.country) }}</span>{% endif %}
+        {% if s.category %}<span class="badge">{{ s.category }}</span>{% endif %}
+        <span class="badge">{{ s.language }}</span>
+        <span>{{ t('last_sync') }}: <span dir="ltr">{{ s.last_synced_at or '—' }}</span></span>
+        <span class="status {{ s.sync_status }}">{{ s.sync_status }}{% if s.sync_error %}: {{ s.sync_error }}{% endif %}</span>
+      </div>
+    </div>
+    <div class="source-actions">
+      <a class="btn small" href="{{ url_for('source_test', sid=s.id) }}">{{ t('test_feed') }}</a>
+      <a class="btn small" href="{{ url_for('source_sync', sid=s.id) }}">{{ t('sync_now') }}</a>
+      <a class="btn small" href="{{ url_for('source_edit', sid=s.id) }}">{{ t('edit') }}</a>
+      <a class="btn small" href="{{ url_for('source_favorite', sid=s.id) }}">{{ '★' if s.favorite else '☆' }} {{ t('favorite') }}</a>
+      <a class="btn small" href="{{ url_for('source_toggle', sid=s.id) }}">{{ t('disable') if s.enabled else t('enable') }}</a>
+      <form method="post" action="{{ url_for('source_delete', sid=s.id) }}" onsubmit="return confirm('{{ t('confirm_delete') }}')">
+        <button class="btn small danger" type="submit">{{ t('delete') }}</button>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty">{{ t('onboarding_body') }}</p>
+{% endif %}
+{% endblock %}

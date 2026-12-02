@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ t('copyright') }} — YUSUF NEWS{% endblock %}
+{% block content %}
+<section class="card policy">
+  <h1>{{ t('copyright') }}</h1>
+  {% if lang == 'ar' %}
+  <p>YUSUF NEWS منصة مستقلة لتجميع الأخبار من خلاصات RSS/Atom الرسمية التي يختارها المستخدم. ليست ناشراً إخبارياً ولا تعيد نشر المحتوى.</p>
+  <ul>
+    <li>الأخبار ملك لناشريها ومؤلفيها الأصليين.</li>
+    <li>كل مقال يعرض العنوان واسم الناشر وتاريخ النشر ورابط المقال الأصلي فقط، مع مقتطف من الخلاصة الرسمية عندما يكون ذلك مسموحاً.</li>
+    <li>لا تدّعي المنصة أي ملكية لمحتوى الغير، ولا تتجاوز جدران الدفع أو أنظمة الحماية التقنية.</li>
+    <li>لا تُنسخ صور المقالات إلى خوادمنا؛ تُعرض الصور المصغّرة من رابط الناشر فقط عند تفعيل ذلك لهذا المصدر.</li>
+    <li>يمكن للناشرين طلب إزالة مصدر أو مناقشة تكامل مصرّح به عبر نموذج الشكاوى أدناه.</li>
+  </ul>
+  <h2>{{ 'سير عمل المراجعة والإزالة' }}</h2>
+  <ol>
+    <li>تُستلم الشكوى وتُسجَّل بحالة «جديدة».</li>
+    <li>يراجعها المسؤول خلال 72 ساعة وتنتقل إلى «قيد المراجعة».</li>
+    <li>عند ثبوت المخالفة يُعطَّل المصدر أو يُحذف فوراً وتُغلق الشكوى «تمت المعالجة».</li>
+  </ol>
+  {% else %}
+  <p>YUSUF NEWS is an independent news aggregation platform that reads official RSS/Atom feeds selected by the user. It is not a news publisher and does not republish content.</p>
+  <ul>
+    <li>News remains the property of its respective publishers and authors.</li>
+    <li>Each article shows the headline, publisher name, publication date and a link to the original article, with a feed excerpt only where permitted.</li>
+    <li>The platform claims no ownership of third-party content and never bypasses paywalls or technical protection measures.</li>
+    <li>Article images are not copied to our servers; publisher thumbnails are hot-linked only when enabled for that source.</li>
+    <li>Publishers can request source removal or discuss authorized integrations via the complaint form below.</li>
+  </ul>
+  <h2>Review &amp; Takedown Workflow</h2>
+  <ol>
+    <li>Complaints are received and recorded as "new".</li>
+    <li>An administrator reviews within 72 hours and moves them to "in review".</li>
+    <li>On a confirmed violation the source is disabled or deleted immediately and the complaint marked "resolved".</li>
+  </ol>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>{{ t('complaint') }}</h2>
+  {% if sent %}<p class="success">{{ t('complaint_ok') }}</p>{% endif %}
+  <form class="form" method="post">
+    <label>{{ t('publisher_name') }}<input name="publisher" required maxlength="300"></label>
+    <label>{{ t('contact_email') }}<input name="contact_email" type="email" required maxlength="300" dir="ltr"></label>
+    <label>{{ t('original_url') }}<input name="original_url" type="url" maxlength="2048" dir="ltr"></label>
+    <label>{{ t('yn_url') }}<input name="yusufnews_url" type="url" maxlength="2048" dir="ltr"></label>
+    <label>{{ t('complaint_details') }}<textarea name="details" required maxlength="5000" rows="5"></textarea></label>
+    <button class="btn primary" type="submit">{{ t('submit') }}</button>
+  </form>
+</section>
+{% endblock %}

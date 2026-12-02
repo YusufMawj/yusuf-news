@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block content %}
+<form class="filters card" method="get" action="{{ url_for('home') }}">
+  <input type="hidden" name="q" value="{{ request.args.get('q','') }}">
+  <select name="country" onchange="this.form.submit()">
+    <option value="">{{ t('all_countries') }}</option>
+    {% for c in countries %}<option value="{{ c }}" {{ 'selected' if request.args.get('country')==c }}>{{ country_label(c) }}</option>{% endfor %}
+  </select>
+  <select name="category" onchange="this.form.submit()">
+    <option value="">{{ t('all_categories') }}</option>
+    {% for slug, name in categories %}<option value="{{ slug }}" {{ 'selected' if request.args.get('category')==slug }}>{{ name }}</option>{% endfor %}
+  </select>
+  <select name="source" onchange="this.form.submit()">
+    <option value="">{{ t('all_sources') }}</option>
+    {% for s in sources %}<option value="{{ s.id }}" {{ 'selected' if request.args.get('source')==s.id|string }}>{{ s.name }}</option>{% endfor %}
+  </select>
+  <input type="date" name="from" value="{{ request.args.get('from','') }}">
+  <input type="date" name="to" value="{{ request.args.get('to','') }}">
+  <select name="sort" onchange="this.form.submit()">
+    <option value="">{{ t('latest_first') }}</option>
+    <option value="oldest" {{ 'selected' if request.args.get('sort')=='oldest' }}>{{ t('oldest_first') }}</option>
+  </select>
+  <button class="btn" type="submit">{{ t('search') }}</button>
+  <a class="btn small" href="{{ url_for('home', fav=1) }}">{{ t('my_sources') }}</a>
+</form>
+
+{% if trending %}
+<section class="trending card">
+  <h2>{{ t('trending') }}</h2>
+  <p class="note">{{ t('trending_note') }}</p>
+  <div class="chips">
+    {% for w, c in trending %}<a class="chip" href="{{ url_for('home', q=w) }}">{{ w }} <span>{{ c }}</span></a>{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section>
+  <h2>{{ t('breaking') if not filtered else t('latest') }} <span class="count">{{ total }}</span></h2>
+  {% if articles %}
+  <div class="grid">
+    {% for a in articles %}
+    <article class="card news-card">
+      {% if a.image_url and a.show_image %}<img class="thumb" src="{{ a.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
+      <h3><a href="{{ url_for('article', article_id=a.id) }}">{{ a.title }}</a></h3>
+      {% if a.show_excerpt and a.excerpt %}<div class="excerpt">{{ a.excerpt|clean|safe }}</div>{% endif %}
+      <div class="meta">
+        <span class="src">{{ t('source') }}: {{ a.source_name }}</span>
+        {% if a.country %}<span class="badge">{{ country_label(a.country) }}</span>{% endif %}
+        <time dir="ltr">{{ (a.published_at or a.created_at)[:16].replace('T',' ') }}</time>
+      </div>
+      <div class="card-actions">
+        <a class="btn small" href="{{ a.canonical_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ t('read_original') }}</a>
+        <button class="btn small ghost bookmark-btn" data-id="{{ a.id }}">{{ t('bookmark') }}</button>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% if pages > 1 %}
+  <nav class="pagination">
+    {% for p in range(1, pages+1) %}
+      {% if p == 1 or p == pages or (p - page)|abs < 3 %}
+      <a class="{{ 'active' if p==page }}" href="{{ url_for('home', page=p, q=request.args.get('q',''), country=request.args.get('country',''), category=request.args.get('category',''), source=request.args.get('source',''), sort=request.args.get('sort','')) }}">{{ p }}</a>
+      {% endif %}
+    {% endfor %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <p class="empty">{{ t('no_results') }}</p>
+  {% endif %}
+</section>
+
+{% if grouped %}
+<section>
+  <h2>{{ t('by_country') }}</h2>
+  <div class="grid">
+  {% for country, arts in grouped.items() %}
+    <div class="card">
+      <h3>{{ country_label(country) }}</h3>
+      <ul class="mini-list">
+        {% for a in arts %}<li><a href="{{ url_for('article', article_id=a.id) }}">{{ a.title }}</a><span class="mini-src">{{ a.source_name }}</span></li>{% endfor %}
+      </ul>
+    </div>
+  {% endfor %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ t('add_source') }} — YUSUF NEWS{% endblock %}
+{% block content %}
+<h1>{{ t('edit') if source else t('add_source') }}</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form class="card form" method="post">
+  <label>{{ t('name') }}<input name="name" required maxlength="200" value="{{ source.name if source else '' }}"></label>
+  <label>{{ t('feed_url') }}<input name="feed_url" type="url" required maxlength="2048" dir="ltr" value="{{ source.feed_url if source else '' }}"></label>
+  <label>{{ t('website') }}<input name="website_url" type="url" maxlength="2048" dir="ltr" value="{{ source.website_url if source else '' }}"></label>
+  <div class="form-row">
+    <label>{{ t('country') }}
+      <input name="country" list="country-list" value="{{ source.country if source else '' }}" placeholder="{{ t('all_countries') }}">
+      <datalist id="country-list">
+        {% for ar, en in countries %}<option value="{{ en }}">{{ ar if lang=='ar' else en }}</option>{% endfor %}
+      </datalist>
+    </label>
+    <label>{{ t('category') }}
+      <select name="category">
+        <option value="">—</option>
+        {% for slug, name in categories %}<option value="{{ slug }}" {{ 'selected' if source and source.category==slug }}>{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>{% if lang=='ar' %}اللغة{% else %}Language{% endif %}
+      <select name="language">
+        <option value="ar" {{ 'selected' if source and source.language=='ar' }}>العربية</option>
+        <option value="en" {{ 'selected' if source and source.language=='en' }}>English</option>
+        <option value="fr" {{ 'selected' if source and source.language=='fr' }}>Français</option>
+        <option value="tr" {{ 'selected' if source and source.language=='tr' }}>Türkçe</option>
+      </select>
+    </label>
+  </div>
+  <label>{{ t('desc') }}<textarea name="description" maxlength="1000">{{ source.description if source else '' }}</textarea></label>
+  <label>{{ t('license_url') }}<input name="license_url" type="url" maxlength="2048" dir="ltr" value="{{ source.license_url if source else '' }}"></label>
+  <label>{{ t('logo_url') }}<input name="logo_url" type="url" maxlength="2048" dir="ltr" value="{{ source.logo_url if source else '' }}"></label>
+  <label>{{ t('frequency') }}<input name="update_frequency_minutes" type="number" min="5" max="1440" value="{{ source.update_frequency_minutes if source else 30 }}"></label>
+  <label class="check"><input type="checkbox" name="show_excerpt" {{ 'checked' if not source or source.show_excerpt }}> {{ t('show_excerpt') }}</label>
+  <label class="check"><input type="checkbox" name="show_image" {{ 'checked' if source and source.show_image }}> {{ t('show_image') }}</label>
+  {% if discover %}
+  <h2>{% if lang=='ar' %}اقتراحات مصادر رسمية{% else %}Suggested official feeds{% endif %}</h2>
+  <p class="note">{% if lang=='ar' %}خلاصات RSS رسمية معلنة. لا يُضاف أي مصدر إلا بموافقتك عند الضغط على حفظ بعد تعبئة النموذج.{% else %}Publicly available official RSS feeds. Nothing is added without your approval: choosing one only fills this form, and it is saved when you press Save.{% endif %}</p>
+  <div class="discover-list">
+    {% for d in discover %}
+    <button class="btn small discover-btn" type="button"
+      data-name="{{ d.name }}" data-feed="{{ d.feed_url }}" data-web="{{ d.website_url }}"
+      data-country="{{ d.country }}" data-cat="{{ d.category }}" data-lang="{{ d.language }}">{{ d.name }}</button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="form-actions">
+    <button class="btn primary" type="submit">{{ t('save') }}</button>
+    <a class="btn" href="{{ url_for('sources_page') }}">{{ t('cancel') }}</a>
+  </div>
+</form>
+{% endblock %}

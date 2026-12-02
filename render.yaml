@@ -1,0 +1,19 @@
+# Render blueprint (optional). Free tier; no paid add-ons.
+services:
+  - type: web
+    name: yusuf-news
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: YUSUFNEWS_DB
+        value: /var/data/news.db
+    disk:
+      name: yusuf-news-data
+      mountPath: /var/data
+      sizeGB: 1

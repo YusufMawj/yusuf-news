@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}{{ a.title }} — YUSUF NEWS{% endblock %}
+{% block content %}
+<article class="card reader">
+  {% if a.image_url and a.show_image %}<img class="reader-thumb" src="{{ a.image_url }}" alt="" referrerpolicy="no-referrer">{% endif %}
+  <h1>{{ a.title }}</h1>
+  <div class="meta">
+    <span class="src">{{ t('source') }}: {{ a.source_name }}</span>
+    {% if a.author %}<span>{{ t('author') }}: {{ a.author }}</span>{% endif %}
+    <time dir="ltr">{{ (a.published_at or a.created_at)[:16].replace('T',' ') }}</time>
+    {% if a.country %}<span class="badge">{{ country_label(a.country) }}</span>{% endif %}
+  </div>
+  {% if a.show_excerpt and a.excerpt %}
+  <div class="excerpt reader-excerpt">{{ a.excerpt|clean|safe }}</div>
+  <p class="note">{{ t('excerpt_note') }}</p>
+  {% endif %}
+  <div class="reader-actions">
+    <a class="btn primary" href="{{ a.canonical_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ t('read_original') }}</a>
+    <button class="btn ghost bookmark-btn" data-id="{{ a.id }}">{{ t('bookmark') }}</button>
+    <button class="btn ghost share-btn" data-title="{{ a.title }}" data-url="{{ a.canonical_url }}">{{ t('share') }}</button>
+  </div>
+  {% if a.license_url %}<p class="note"><a href="{{ a.license_url }}" target="_blank" rel="noopener">{{ t('from_feed') }}</a></p>{% endif %}
+</article>
+{% if related %}
+<section class="card">
+  <h2>{{ t('trending') if False else ('تغطية ذات صلة' if lang=='ar' else 'Related Coverage') }}</h2>
+  <ul class="mini-list">
+    {% for r in related %}<li><a href="{{ url_for('article', article_id=r.id) }}">{{ r.title }}</a><span class="mini-src">{{ r.source_name }} — <span dir="ltr">{{ (r.published_at or '')[:16].replace('T',' ') }}</span></span></li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}
