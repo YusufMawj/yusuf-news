@@ -18,6 +18,8 @@
         <span class="badge">{{ s.language }}</span>
         <span>{{ t('last_sync') }}: <span dir="ltr">{{ s.last_synced_at or '—' }}</span></span>
         <span class="status {{ s.sync_status }}">{{ s.sync_status }}{% if s.sync_error %}: {{ s.sync_error }}{% endif %}</span>
+        {% if s.usage_note %}<span class="note">{{ s.usage_note }}</span>{% endif %}
+        {% if not s.show_excerpt %}<span class="badge">{% if lang=='ar' %}رابط فقط{% else %}link-only{% endif %}</span>{% endif %}
       </div>
     </div>
     <div class="source-actions">

@@ -33,6 +33,7 @@
   <label>{{ t('license_url') }}<input name="license_url" type="url" maxlength="2048" dir="ltr" value="{{ source.license_url if source else '' }}"></label>
   <label>{{ t('logo_url') }}<input name="logo_url" type="url" maxlength="2048" dir="ltr" value="{{ source.logo_url if source else '' }}"></label>
   <label>{{ t('frequency') }}<input name="update_frequency_minutes" type="number" min="5" max="1440" value="{{ source.update_frequency_minutes if source else 30 }}"></label>
+  <label>{% if lang=='ar' %}ملاحظة حقوق الاستخدام للمصدر{% else %}Source usage-rights note{% endif %}<textarea name="usage_note" maxlength="1000" rows="2">{{ source.usage_note if source else '' }}</textarea></label>
   <label class="check"><input type="checkbox" name="show_excerpt" {{ 'checked' if not source or source.show_excerpt }}> {{ t('show_excerpt') }}</label>
   <label class="check"><input type="checkbox" name="show_image" {{ 'checked' if source and source.show_image }}> {{ t('show_image') }}</label>
   {% if discover %}
@@ -40,9 +41,13 @@
   <p class="note">{% if lang=='ar' %}خلاصات RSS رسمية معلنة. لا يُضاف أي مصدر إلا بموافقتك عند الضغط على حفظ بعد تعبئة النموذج.{% else %}Publicly available official RSS feeds. Nothing is added without your approval: choosing one only fills this form, and it is saved when you press Save.{% endif %}</p>
   <div class="discover-list">
     {% for d in discover %}
-    <button class="btn small discover-btn" type="button"
-      data-name="{{ d.name }}" data-feed="{{ d.feed_url }}" data-web="{{ d.website_url }}"
-      data-country="{{ d.country }}" data-cat="{{ d.category }}" data-lang="{{ d.language }}">{{ d.name }}</button>
+    <div class="discover-item">
+      <button class="btn small discover-btn" type="button"
+        data-name="{{ d.name }}" data-feed="{{ d.feed_url }}" data-web="{{ d.website_url }}"
+        data-country="{{ d.country }}" data-cat="{{ d.category }}" data-lang="{{ d.language }}"
+        data-excerpt="{{ d.show_excerpt }}" data-image="{{ d.show_image }}" data-note="{{ d.usage_note }}">{{ d.name }}</button>
+      <p class="note discover-note">{{ d.usage_note }}</p>
+    </div>
     {% endfor %}
   </div>
   {% endif %}

@@ -221,6 +221,9 @@ def jaccard(a, b):
 
 # ensure norm_title column (phase 2 clustering)
 with db.get_db() as conn:
+    scols = [r["name"] for r in conn.execute("PRAGMA table_info(sources)").fetchall()]
+    if "usage_note" not in scols:
+        conn.execute("ALTER TABLE sources ADD COLUMN usage_note TEXT")
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(articles)").fetchall()]
     if "norm_title" not in cols:
         conn.execute("ALTER TABLE articles ADD COLUMN norm_title TEXT")
@@ -247,15 +250,25 @@ def sources_page():
 
 DISCOVERABLE_FEEDS = [
     {"name": "بي بي سي عربي (BBC Arabic)", "feed_url": "https://feeds.bbci.co.uk/arabic/rss.xml",
-     "website_url": "https://www.bbc.com/arabic", "country": "United Kingdom", "category": "world", "language": "ar"},
-    {"name": "سكاي نيوز عربية (Sky News Arabia)", "feed_url": "https://www.skynewsarabia.com/web/rss",
-     "website_url": "https://www.skynewsarabia.com", "country": "UAE", "category": "breaking", "language": "ar"},
-    {"name": "الجزيرة الإنجليزية (Al Jazeera English)", "feed_url": "https://www.aljazeera.com/xml/rss/all.xml",
-     "website_url": "https://www.aljazeera.com", "country": "Qatar", "category": "world", "language": "en"},
-    {"name": "عرب نيوز (Arab News)", "feed_url": "https://www.arabnews.com/rss.xml",
-     "website_url": "https://www.arabnews.com", "country": "Saudi Arabia", "category": "world", "language": "en"},
+     "website_url": "https://www.bbc.com/arabic", "country": "United Kingdom", "category": "world", "language": "ar",
+     "show_excerpt": 1, "show_image": 0,
+     "usage_note": "BBC terms (bbc.com/terms, s.15): feed content must remain unchanged with prominent linked credit to BBC; personal, non-commercial use only — business use requires BBC permission. Suggested setting: excerpt on, images off."},
     {"name": "BBC News (English)", "feed_url": "https://feeds.bbci.co.uk/news/rss.xml",
-     "website_url": "https://www.bbc.com/news", "country": "United Kingdom", "category": "world", "language": "en"},
+     "website_url": "https://www.bbc.com/news", "country": "United Kingdom", "category": "world", "language": "en",
+     "show_excerpt": 1, "show_image": 0,
+     "usage_note": "BBC terms (bbc.com/terms, s.15): unchanged feed content, prominent linked credit; personal, non-commercial use only — business use requires BBC permission. Suggested setting: excerpt on, images off."},
+    {"name": "سكاي نيوز عربية (Sky News Arabia)", "feed_url": "https://www.skynewsarabia.com/web/rss",
+     "website_url": "https://www.skynewsarabia.com", "country": "UAE", "category": "breaking", "language": "ar",
+     "show_excerpt": 0, "show_image": 0,
+     "usage_note": "RSS republishing terms not confirmed. Link-only mode by default (headline, source, date, link); enable excerpt only after confirming the publisher's RSS terms."},
+    {"name": "الجزيرة الإنجليزية (Al Jazeera English)", "feed_url": "https://www.aljazeera.com/xml/rss/all.xml",
+     "website_url": "https://www.aljazeera.com", "country": "Qatar", "category": "world", "language": "en",
+     "show_excerpt": 0, "show_image": 0,
+     "usage_note": "RSS republishing terms not confirmed. Link-only mode by default; enable excerpt only after confirming the publisher's RSS terms."},
+    {"name": "عرب نيوز (Arab News)", "feed_url": "https://www.arabnews.com/rss.xml",
+     "website_url": "https://www.arabnews.com", "country": "Saudi Arabia", "category": "world", "language": "en",
+     "show_excerpt": 0, "show_image": 0,
+     "usage_note": "RSS republishing terms not confirmed. Link-only mode by default; enable excerpt only after confirming the publisher's RSS terms."},
 ]
 
 @app.route("/sources/add", methods=["GET", "POST"])
@@ -280,14 +293,15 @@ def source_add():
             with db.get_db() as conn:
                 conn.execute(
                     """INSERT INTO sources (name, feed_url, website_url, country, category, language,
-                       description, license_url, logo_url, show_excerpt, show_image, update_frequency_minutes)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       description, license_url, logo_url, show_excerpt, show_image, update_frequency_minutes, usage_note)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (f.get("name", "").strip()[:200], f.get("feed_url", "").strip()[:2048],
                      f.get("website_url", "").strip()[:2048], f.get("country") or None,
                      f.get("category") or None, f.get("language", "ar"),
                      f.get("description", "").strip()[:1000], f.get("license_url", "").strip()[:2048] or None,
                      f.get("logo_url", "").strip()[:2048] or None,
-                     1 if f.get("show_excerpt") else 0, 1 if f.get("show_image") else 0, freq))
+                     1 if f.get("show_excerpt") else 0, 1 if f.get("show_image") else 0, freq,
+                     f.get("usage_note", "").strip()[:1000] or None))
         except Exception as e:
             return render_template("source_form.html", source=None, error=str(e),
                                    categories=db.category_names(get_lang()), countries=db.DEFAULT_COUNTRIES)
@@ -313,13 +327,14 @@ def source_edit(sid):
                                        categories=db.category_names(get_lang()), countries=db.DEFAULT_COUNTRIES)
             conn.execute(
                 """UPDATE sources SET name=?, feed_url=?, website_url=?, country=?, category=?, language=?,
-                   description=?, license_url=?, logo_url=?, show_excerpt=?, show_image=?, update_frequency_minutes=?
+                   description=?, license_url=?, logo_url=?, show_excerpt=?, show_image=?, update_frequency_minutes=?, usage_note=?
                    WHERE id=?""",
                 (f.get("name","").strip()[:200], f.get("feed_url","").strip()[:2048],
                  f.get("website_url","").strip()[:2048], f.get("country") or None, f.get("category") or None,
                  f.get("language","ar"), f.get("description","").strip()[:1000],
                  f.get("license_url","").strip()[:2048] or None, f.get("logo_url","").strip()[:2048] or None,
-                 1 if f.get("show_excerpt") else 0, 1 if f.get("show_image") else 0, freq, sid))
+                 1 if f.get("show_excerpt") else 0, 1 if f.get("show_image") else 0, freq, sid,
+                 f.get("usage_note","").strip()[:1000] or None))
             return redirect(url_for("sources_page"))
     return render_template("source_form.html", source=src, error=None,
                            categories=db.category_names(get_lang()), countries=db.DEFAULT_COUNTRIES)

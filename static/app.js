@@ -41,6 +41,9 @@ document.querySelectorAll('.discover-btn').forEach(function (b) {
     form.querySelector('[name=country]').value = b.dataset.country;
     form.querySelector('[name=category]').value = b.dataset.cat;
     form.querySelector('[name=language]').value = b.dataset.lang;
+    form.querySelector('[name=show_excerpt]').checked = b.dataset.excerpt === '1';
+    form.querySelector('[name=show_image]').checked = b.dataset.image === '1';
+    form.querySelector('[name=usage_note]').value = b.dataset.note || '';
     form.scrollIntoView({ behavior: 'smooth' });
   });
 });
