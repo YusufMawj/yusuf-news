@@ -58,9 +58,10 @@ def sync_source(source):
         added = 0
         for e in result["entries"]:
             cur = conn.execute(
-                """INSERT OR IGNORE INTO articles
+                """INSERT INTO articles
                    (source_id, external_id, canonical_url, title, author, excerpt, published_at, image_url, language)
-                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                   VALUES (?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(source_id, external_id) DO NOTHING""",
                 (source["id"], e["external_id"], e["canonical_url"], e["title"], e["author"],
                  e["excerpt"], e["published_at"], e["image_url"], source["language"]))
             added += cur.rowcount
@@ -71,13 +72,21 @@ def sync_source(source):
 
 def sync_due_sources():
     with db.get_db() as conn:
-        rows = conn.execute(
-            """SELECT * FROM sources WHERE enabled=1 AND (
-                 last_synced_at IS NULL OR
-                 datetime(last_synced_at) <= datetime('now', '-' || update_frequency_minutes || ' minutes'))"""
-        ).fetchall()
-    results = []
+        rows = conn.execute("SELECT * FROM sources WHERE enabled=1").fetchall()
+    now = datetime.utcnow()
+    due = []
     for s in rows:
+        last = s["last_synced_at"]
+        if not last:
+            due.append(s); continue
+        try:
+            last_dt = datetime.strptime(last[:19], "%Y-%m-%dT%H:%M:%S")
+        except ValueError:
+            due.append(s); continue
+        if (now - last_dt).total_seconds() >= (s["update_frequency_minutes"] or 30) * 60:
+            due.append(s)
+    results = []
+    for s in due:
         results.append((s["id"], sync_source(dict(s))))
     return results
 
@@ -189,13 +198,20 @@ def article(article_id):
         related = []
         base_words = title_words(a["title"])
         if base_words and a["published_at"]:
-            rows = conn.execute(
-                """SELECT a2.id, a2.title, s2.name AS source_name, a2.published_at, a2.source_id
-                   FROM articles a2 JOIN sources s2 ON s2.id=a2.source_id
-                   WHERE a2.id != ? AND a2.published_at IS NOT NULL
-                     AND abs(julianday(a2.published_at) - julianday(?)) <= 1.5
-                   LIMIT 300""",
-                (article_id, a["published_at"])).fetchall()
+            try:
+                base_dt = datetime.strptime(a["published_at"][:19], "%Y-%m-%dT%H:%M:%S")
+                w1 = (base_dt - timedelta(hours=36)).strftime("%Y-%m-%dT%H:%M:%S")
+                w2 = (base_dt + timedelta(hours=36)).strftime("%Y-%m-%dT%H:%M:%S")
+            except ValueError:
+                w1 = w2 = None
+            rows = []
+            if w1:
+                rows = conn.execute(
+                    """SELECT a2.id, a2.title, s2.name AS source_name, a2.published_at, a2.source_id
+                       FROM articles a2 JOIN sources s2 ON s2.id=a2.source_id
+                       WHERE a2.id != ? AND a2.published_at BETWEEN ? AND ?
+                       LIMIT 300""",
+                    (article_id, w1, w2)).fetchall()
             scored = []
             for r in rows:
                 sim = jaccard(base_words, title_words(r["title"]))
@@ -220,14 +236,15 @@ def jaccard(a, b):
     return len(a & b) / len(a | b)
 
 # ensure norm_title column (phase 2 clustering)
-with db.get_db() as conn:
-    scols = [r["name"] for r in conn.execute("PRAGMA table_info(sources)").fetchall()]
-    if "usage_note" not in scols:
-        conn.execute("ALTER TABLE sources ADD COLUMN usage_note TEXT")
-    cols = [r["name"] for r in conn.execute("PRAGMA table_info(articles)").fetchall()]
-    if "norm_title" not in cols:
-        conn.execute("ALTER TABLE articles ADD COLUMN norm_title TEXT")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_norm ON articles(norm_title)")
+if not db.USE_PG:  # legacy SQLite dev DBs; fresh schemas already include these columns
+    with db.get_db() as conn:
+        scols = [r["name"] for r in conn.execute("PRAGMA table_info(sources)").fetchall()]
+        if "usage_note" not in scols:
+            conn.execute("ALTER TABLE sources ADD COLUMN usage_note TEXT")
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(articles)").fetchall()]
+        if "norm_title" not in cols:
+            conn.execute("ALTER TABLE articles ADD COLUMN norm_title TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_articles_norm ON articles(norm_title)")
 
 _orig_sync_source = sync_source
 def sync_source(source):  # noqa: F811 - wrap to compute norm_title
@@ -451,7 +468,7 @@ def admin_add_category():
     slug = re.sub(r"[^a-z0-9-]", "", (f.get("slug") or "").lower().replace(" ", "-"))[:60]
     if slug and f.get("name_ar") and f.get("name_en"):
         with db.get_db() as conn:
-            conn.execute("INSERT OR IGNORE INTO categories (name_ar, name_en, slug, is_custom) VALUES (?,?,?,1)",
+            conn.execute("INSERT INTO categories (name_ar, name_en, slug, is_custom) VALUES (?,?,?,1) ON CONFLICT(slug) DO NOTHING",
                          (f["name_ar"].strip()[:100], f["name_en"].strip()[:100], slug))
     return redirect(url_for("admin_dashboard"))
 

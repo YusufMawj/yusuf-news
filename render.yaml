@@ -1,4 +1,6 @@
-# Render blueprint (optional). Free tier; no paid add-ons.
+# Render blueprint (optional). Free tier only; no paid add-ons.
+# Postgres: use an existing free Neon database; set DATABASE_URL manually
+# (Render free web services do not support disks, so SQLite alone is ephemeral).
 services:
   - type: web
     name: yusuf-news
@@ -11,9 +13,5 @@ services:
         generateValue: true
       - key: ADMIN_TOKEN
         sync: false
-      - key: YUSUFNEWS_DB
-        value: /var/data/news.db
-    disk:
-      name: yusuf-news-data
-      mountPath: /var/data
-      sizeGB: 1
+      - key: DATABASE_URL
+        sync: false

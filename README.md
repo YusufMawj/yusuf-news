@@ -65,20 +65,26 @@ python app.py          # serves on http://127.0.0.1:8000
 A background thread syncs due sources every minute (per-source frequency, default 30 min).
 To sync via cron instead: `DISABLE_SCHEDULER=1` and run `python sync_worker.py --once`.
 
-## Deploy on Render (free tier)
+## Deploy on Render (free tier) + Neon Postgres (free tier)
+
+Render free web services do not support persistent disks, so SQLite alone would reset
+on every redeploy. Use a free Neon Postgres database for persistence (SQLite remains
+the default for local development).
 
 1. Push this folder to a GitHub repo.
-2. Render → New Web Service → the repo:
+2. Create a free Neon database and copy its connection string
+   (`postgresql://user:pass@host/dbname?sslmode=require`).
+3. Render → New → Web Service → public Git repository:
    - Build command: `pip install -r requirements.txt`
    - Start command: `gunicorn app:app --bind 0.0.0.0:$PORT`
-3. Environment variables: `SECRET_KEY`, `ADMIN_TOKEN`, and
-   `YUSUFNEWS_DB=/var/data/news.db` with a Render persistent disk mounted at `/var/data`
-   (free-tier disks persist the SQLite DB; without a disk the DB resets on redeploy).
-4. Free-tier web services sleep when idle; the first request after idle is slow and the
-   in-process scheduler only runs while the service is awake. For reliable periodic sync
-   on the free tier use an external cron (e.g. cron-job.org, free) hitting
-   `/admin/sync-all`, or run `sync_worker.py --once` as a scheduled job.
-   (Render Cron Jobs are a paid feature — do not enable without approval.)
+   - Plan: Free
+4. Environment variables: `SECRET_KEY` (long random), `ADMIN_TOKEN` (strong),
+   `DATABASE_URL` (the Neon connection string).
+5. Free-tier services sleep when idle: the first request after idle is slow, and the
+   in-process scheduler only runs while the service is awake. For reliable periodic
+   sync use a free external cron hitting `/admin/sync-all`, or run
+   `python sync_worker.py --once` as a scheduled job. (Render Cron Jobs and disks are
+   paid features — do not enable without approval.)
 
 ## Notes
 - No fake news data is seeded. The database starts empty by design.
