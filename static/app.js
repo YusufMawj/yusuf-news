@@ -47,3 +47,7 @@ document.querySelectorAll('.discover-btn').forEach(function (b) {
     form.scrollIntoView({ behavior: 'smooth' });
   });
 });
+// confirm dialogs for forms carrying data-confirm (CSP-safe, no inline handlers)
+document.querySelectorAll('form[data-confirm]').forEach(function (f) {
+  f.addEventListener('submit', function (e) { if (!window.confirm(f.dataset.confirm)) e.preventDefault(); });
+});

@@ -30,6 +30,19 @@ recorded next to the deploy approval and must hold before anything is deployed.
 7. Publishers can request removal via /copyright; verified complaints lead to
    immediate source disable or deletion.
 
+## Update Dec 3, 2026: default sources library (pending owner approval to deploy)
+- The release now ships a catalog of 35 named publishers (library.py). 21 have a feed that
+  was fetched and parsed on 2026-12-03; 14 are listed as "No RSS available" (feed_url is
+  empty, cannot be activated): Reuters, AP, AFP, Al Arabiya, SPA, MENA, SIS, Ahram Gate,
+  Al-Masry Al-Youm, Shorouk, Masrawy, CNBC Arabia, FIFA, Goal.
+- On first run the 21 feed-backed entries are copied into the user's list PAUSED. Nothing is
+  fetched until the user switches a source on. No articles ship. (This replaces rule 1's
+  "zero sources": the list is catalog metadata, not feeds in use.)
+- Rule 3/4 defaults still apply: every library source is link-only except BBC (unchanged feed,
+  linked credit, personal use); images off everywhere.
+- Deleting a source soft-deletes it (hidden, restorable); "Delete permanently" removes it and
+  its stored articles on request.
+
 ## Approval record
 - Deploy approval by the owner: PENDING (he reviews in the morning; nothing deployed).
 - This file, TESTING.md, COPYRIGHT.md and SECURITY.md ship with the code.

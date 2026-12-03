@@ -161,9 +161,47 @@ def get_db():
         finally:
             conn.close()
 
+EXTRA_SQLITE = """
+CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS source_errors (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  ts TEXT NOT NULL, error TEXT NOT NULL
+);
+"""
+EXTRA_PG = """
+CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS source_errors (
+  id SERIAL PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  ts TEXT NOT NULL, error TEXT NOT NULL
+);
+"""
+# columns added after the first release (idempotent migration)
+NEW_SOURCE_COLUMNS = [("library_key", "TEXT"), ("deleted_at", "TEXT"), ("is_draft", "INTEGER DEFAULT 0"),
+                      ("last_success_at", "TEXT"), ("error_count", "INTEGER DEFAULT 0")]
+
+def _migrate(conn):
+    if USE_PG:
+        for col, typ in NEW_SOURCE_COLUMNS:
+            conn.execute("ALTER TABLE sources ADD COLUMN IF NOT EXISTS %s %s" % (col, typ))
+    else:
+        have = {r["name"] for r in conn.execute("PRAGMA table_info(sources)").fetchall()}
+        for col, typ in NEW_SOURCE_COLUMNS:
+            if col not in have:
+                conn.execute("ALTER TABLE sources ADD COLUMN %s %s" % (col, typ))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_library_key ON sources(library_key)")
+
+def get_setting(conn, k, default=None):
+    r = conn.execute("SELECT v FROM settings WHERE k=?", (k,)).fetchone()
+    return r["v"] if r else default
+
+def set_setting(conn, k, v):
+    conn.execute("INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, v))
+
 def init_db():
     with get_db() as conn:
         conn.executescript(SCHEMA_PG if USE_PG else SCHEMA_SQLITE)
+        conn.executescript(EXTRA_PG if USE_PG else EXTRA_SQLITE)
+        _migrate(conn)
         count = conn.execute("SELECT COUNT(*) c FROM categories").fetchone()["c"]
         if count == 0:
             conn.executemany(

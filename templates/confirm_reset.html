@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card" style="max-width:560px;margin:auto">
+  <h1>{{ t('reset_confirm_title') }}</h1>
+  <p>{{ t('reset_confirm_body') }}</p>
+  <form method="post" action="{{ url_for('library_reset') }}" class="form-actions">
+    <button class="btn primary" type="submit">{{ t('confirm') }}</button>
+    <a class="btn" href="{{ url_for('sources_page') }}">{{ t('cancel') }}</a>
+  </form>
+</section>
+{% endblock %}

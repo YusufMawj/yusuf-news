@@ -42,18 +42,25 @@ def set_lang(lang):
     return resp
 
 # ---------------- sync engine ----------------
+def log_error(conn, sid, msg, ts):
+    conn.execute("INSERT INTO source_errors (source_id, ts, error) VALUES (?,?,?)", (sid, ts, msg[:300]))
+    conn.execute("""DELETE FROM source_errors WHERE source_id=? AND id NOT IN
+                    (SELECT id FROM (SELECT id FROM source_errors WHERE source_id=? ORDER BY id DESC LIMIT 20) x)""",
+                 (sid, sid))
+
 def sync_source(source):
     now = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
     with db.get_db() as conn:
         try:
             result = fetch_feed(source["feed_url"], source["etag"], source["last_modified"])
         except FeedError as e:
-            conn.execute("UPDATE sources SET sync_status='error', sync_error=?, last_synced_at=? WHERE id=?",
+            conn.execute("UPDATE sources SET sync_status='error', sync_error=?, last_synced_at=?, error_count=COALESCE(error_count,0)+1 WHERE id=?",
                          (str(e), now, source["id"]))
+            log_error(conn, source["id"], str(e), now)
             return {"status": "error", "error": str(e)}
         if result["status"] == "not_modified":
-            conn.execute("UPDATE sources SET sync_status='ok', sync_error=NULL, last_synced_at=? WHERE id=?",
-                         (now, source["id"]))
+            conn.execute("UPDATE sources SET sync_status='ok', sync_error=NULL, last_synced_at=?, last_success_at=? WHERE id=?",
+                         (now, now, source["id"]))
             return {"status": "not_modified"}
         added = 0
         for e in result["entries"]:
@@ -65,14 +72,14 @@ def sync_source(source):
                 (source["id"], e["external_id"], e["canonical_url"], e["title"], e["author"],
                  e["excerpt"], e["published_at"], e["image_url"], source["language"]))
             added += cur.rowcount
-        conn.execute("""UPDATE sources SET sync_status='ok', sync_error=NULL, last_synced_at=?,
+        conn.execute("""UPDATE sources SET sync_status='ok', sync_error=NULL, last_synced_at=?, last_success_at=?,
                         etag=?, last_modified=? WHERE id=?""",
-                     (now, result["etag"], result["last_modified"], source["id"]))
+                     (now, now, result["etag"], result["last_modified"], source["id"]))
         return {"status": "ok", "added": added}
 
 def sync_due_sources():
     with db.get_db() as conn:
-        rows = conn.execute("SELECT * FROM sources WHERE enabled=1").fetchall()
+        rows = conn.execute("SELECT * FROM sources WHERE enabled=1 AND deleted_at IS NULL AND is_draft=0").fetchall()
     now = datetime.utcnow()
     due = []
     for s in rows:
@@ -104,7 +111,7 @@ if os.environ.get("DISABLE_SCHEDULER") != "1":
 
 # ---------------- query helpers ----------------
 def base_article_query(args):
-    where, params = ["s.enabled=1"], []
+    where, params = ["s.deleted_at IS NULL"], []
     q = (args.get("q") or "").strip()
     if q:
         where.append("(a.title LIKE ? OR a.excerpt LIKE ? OR s.name LIKE ?)")
@@ -153,11 +160,12 @@ def trending_topics(limit=12):
 @app.route("/")
 def home():
     with db.get_db() as conn:
-        source_count = conn.execute("SELECT COUNT(*) c FROM sources").fetchone()["c"]
-        sources = conn.execute("SELECT id, name FROM sources WHERE enabled=1 ORDER BY name").fetchall()
-        countries = conn.execute("SELECT DISTINCT country FROM sources WHERE country IS NOT NULL AND country != ''").fetchall()
+        source_count = conn.execute("SELECT COUNT(*) c FROM articles a JOIN sources s ON s.id=a.source_id WHERE s.deleted_at IS NULL").fetchone()["c"]
+        sources = conn.execute("SELECT id, name FROM sources WHERE deleted_at IS NULL AND is_draft=0 ORDER BY name").fetchall()
+        countries = conn.execute("SELECT DISTINCT country FROM sources WHERE deleted_at IS NULL AND country IS NOT NULL AND country != ''").fetchall()
+        active_n = conn.execute("SELECT COUNT(*) c FROM sources WHERE enabled=1 AND deleted_at IS NULL AND is_draft=0").fetchone()["c"]
     if source_count == 0:
-        return render_template("onboarding.html")
+        return render_template("onboarding.html", active_n=active_n)
     page = max(1, request.args.get("page", default=1, type=int))
     sql, params = base_article_query(request.args)
     with db.get_db() as conn:
@@ -169,7 +177,7 @@ def home():
             for r in conn.execute(
                 """SELECT a.*, s.name AS source_name, s.country FROM articles a
                    JOIN sources s ON s.id=a.source_id
-                   WHERE s.enabled=1 AND s.country IS NOT NULL AND s.country != ''
+                   WHERE s.deleted_at IS NULL AND s.country IS NOT NULL AND s.country != ''
                    ORDER BY COALESCE(a.published_at,a.created_at) DESC LIMIT 400""").fetchall():
                 grouped.setdefault(r["country"], [])
                 if len(grouped[r["country"]]) < 4:
@@ -258,13 +266,6 @@ def sync_source(source):  # noqa: F811 - wrap to compute norm_title
                              (normalize_title(r["title"]), r["id"]))
     return res
 
-@app.route("/sources")
-def sources_page():
-    with db.get_db() as conn:
-        rows = conn.execute("SELECT * FROM sources ORDER BY favorite DESC, name").fetchall()
-        cats = db.category_names(get_lang())
-    return render_template("sources.html", sources=rows, categories=cats, countries=db.DEFAULT_COUNTRIES)
-
 DISCOVERABLE_FEEDS = [
     {"name": "بي بي سي عربي (BBC Arabic)", "feed_url": "https://feeds.bbci.co.uk/arabic/rss.xml",
      "website_url": "https://www.bbc.com/arabic", "country": "United Kingdom", "category": "world", "language": "ar",
@@ -288,92 +289,312 @@ DISCOVERABLE_FEEDS = [
      "usage_note": "RSS republishing terms not confirmed. Link-only mode by default; enable excerpt only after confirming the publisher's RSS terms."},
 ]
 
+# ---------------- source management: default library, user sources, deleted sources ----------------
+import library as lib  # noqa: E402
+
+LIB_COLS = ("name", "feed_url", "website_url", "country", "category", "language", "description",
+            "show_excerpt", "usage_note")
+
+def now_s():
+    return datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+
+def norm_feed(u):
+    u = (u or "").strip().lower()
+    u = re.sub(r"^https?://(www\.)?", "", u)
+    return u.rstrip("/")
+
+def lib_insert(conn, e):
+    """Create a user-list copy of a library entry. Paused (never auto-activated). Returns True if created."""
+    if not e["feed_url"]:
+        return False
+    cur = conn.execute(
+        """INSERT INTO sources (name, feed_url, website_url, country, category, language, description,
+           license_url, enabled, show_excerpt, show_image, usage_note, library_key)
+           VALUES (?,?,?,?,?,?,?,?,0,?,0,?,?) ON CONFLICT DO NOTHING""",
+        (e["name"], e["feed_url"], e["website_url"], e["country"], e["category"], e["language"],
+         e["description"], None, e["show_excerpt"], e["usage_note"], e["key"]))
+    return cur.rowcount > 0
+
+def seed_library():
+    """First run only: copy the default library into the user's list as PAUSED sources.
+    Nothing is fetched until the user activates a source. Never repeats (settings flag)."""
+    with db.get_db() as conn:
+        if db.get_setting(conn, "library_seeded"):
+            return 0
+        n = 0
+        for e in lib.LIBRARY:
+            if lib_insert(conn, e):
+                n += 1
+        db.set_setting(conn, "library_seeded", now_s())
+        return n
+
+seed_library()
+
+def src_status(s):
+    if s["is_draft"]:
+        return "draft"
+    return "active" if s["enabled"] else "paused"
+
+@app.route("/welcome/dismiss")
+def welcome_dismiss():
+    resp = make_response(redirect(url_for("sources_page")))
+    resp.set_cookie("yn_welcome", "1", max_age=365*24*3600, samesite="Lax")
+    return resp
+
+@app.route("/sources")
+def sources_page():
+    a = request.args
+    q = (a.get("q") or "").strip().lower()
+    fcountry, fcat, flang = a.get("country") or "", a.get("category") or "", a.get("language") or ""
+    sort = a.get("sort") or "name"
+    def keep(name, name_en, country, cat, language):
+        if q and q not in (name or "").lower() and q not in (name_en or "").lower():
+            return False
+        return ((not fcountry or country == fcountry) and (not fcat or cat == fcat)
+                and (not flang or language == flang))
+    with db.get_db() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT * FROM sources ORDER BY name").fetchall()]
+    live = [r for r in rows if not r["deleted_at"]]
+    deleted = [r for r in rows if r["deleted_at"]]
+    for r in live:
+        r["status"] = src_status(r)
+        le = lib.LIB_BY_KEY.get(r["library_key"] or "")
+        r["rss_status"] = le["rss_status"] if le else None
+        r["name_en"] = le["name_en"] if le else ""
+    total, active_n = len(live), sum(1 for r in live if r["status"] == "active")
+    vis = [r for r in live if keep(r["name"], r["name_en"], r["country"], r["category"], r["language"])]
+    if sort == "status":
+        order = {"active": 0, "paused": 1, "draft": 2}
+        vis.sort(key=lambda r: (order[r["status"]], r["name"].lower()))
+    else:
+        vis.sort(key=lambda r: r["name"].lower())
+    by_key = {r["library_key"]: r for r in rows if r["library_key"]}
+    library_groups = []
+    for gkey, g_ar, g_en in lib.GROUPS:
+        items = []
+        for e in lib.LIBRARY:
+            if e["group"] != gkey or not keep(e["name"], e["name_en"], e["country"], e["category"], e["language"]):
+                continue
+            row = by_key.get(e["key"])
+            if e["rss_status"] == "unavailable":
+                state = "unavailable"
+            elif row and row["deleted_at"]:
+                state = "deleted"
+            elif row:
+                state = "in_list"
+            else:
+                state = "available"
+            items.append((e, state, row))
+        if items:
+            library_groups.append((g_ar if get_lang() == "ar" else g_en, items))
+    deleted = [r for r in deleted if keep(r["name"], "", r["country"], r["category"], r["language"])]
+    countries = sorted({r["country"] for r in rows if r["country"]} | {e["country"] for e in lib.LIBRARY if e["country"]})
+    return render_template("sources.html", sources=vis, deleted=deleted, library_groups=library_groups,
+                           total=total, active_n=active_n, shown=len(vis),
+                           categories=db.category_names(get_lang()), countries=countries,
+                           f=dict(q=a.get("q") or "", country=fcountry, category=fcat, language=flang, sort=sort),
+                           welcome=(request.cookies.get("yn_welcome") != "1"),
+                           lang_names={"ar": "العربية", "en": "English", "fr": "Français", "tr": "Türkçe"})
+
+def _form_values(f):
+    freq = max(5, min(1440, f.get("update_frequency_minutes", type=int) or 30))
+    return dict(name=f.get("name", "").strip()[:200], feed_url=f.get("feed_url", "").strip()[:2048],
+                website_url=f.get("website_url", "").strip()[:2048], country=f.get("country") or None,
+                category=f.get("category") or None, language=f.get("language", "ar"),
+                description=f.get("description", "").strip()[:1000],
+                license_url=f.get("license_url", "").strip()[:2048] or None,
+                logo_url=f.get("logo_url", "").strip()[:2048] or None,
+                show_excerpt=1 if f.get("show_excerpt") else 0, show_image=1 if f.get("show_image") else 0,
+                update_frequency_minutes=freq, usage_note=f.get("usage_note", "").strip()[:1000] or None,
+                enabled=1 if f.get("enabled") else 0)
+
+def _render_form(vals, error=None, test_msg=None, test_ok=None, test_count=None, can_draft=False):
+    return render_template("source_form.html", source=vals, error=error, test_msg=test_msg, test_ok=test_ok,
+                           test_count=test_count, can_draft=can_draft, categories=db.category_names(get_lang()),
+                           countries=db.DEFAULT_COUNTRIES, discover=None, is_new=True)
+
 @app.route("/sources/add", methods=["GET", "POST"])
 def source_add():
-    if request.method == "POST":
-        f = request.form
-        freq = max(5, min(1440, f.get("update_frequency_minutes", type=int) or 30))
-        feed_url = f.get("feed_url", "").strip()[:2048]
-        err = None
-        try:
-            validate_url(feed_url)
-        except FeedError as e:
-            err = str(e)
-        if not err:
-            ok, msg, count = test_feed(feed_url)
-            if not ok:
-                err = msg
-        if err:
-            return render_template("source_form.html", source=None, error=err,
-                                   categories=db.category_names(get_lang()), countries=db.DEFAULT_COUNTRIES)
-        try:
-            with db.get_db() as conn:
-                conn.execute(
-                    """INSERT INTO sources (name, feed_url, website_url, country, category, language,
-                       description, license_url, logo_url, show_excerpt, show_image, update_frequency_minutes, usage_note)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (f.get("name", "").strip()[:200], f.get("feed_url", "").strip()[:2048],
-                     f.get("website_url", "").strip()[:2048], f.get("country") or None,
-                     f.get("category") or None, f.get("language", "ar"),
-                     f.get("description", "").strip()[:1000], f.get("license_url", "").strip()[:2048] or None,
-                     f.get("logo_url", "").strip()[:2048] or None,
-                     1 if f.get("show_excerpt") else 0, 1 if f.get("show_image") else 0, freq,
-                     f.get("usage_note", "").strip()[:1000] or None))
-        except Exception as e:
-            return render_template("source_form.html", source=None, error=str(e),
-                                   categories=db.category_names(get_lang()), countries=db.DEFAULT_COUNTRIES)
-        return redirect(url_for("sources_page"))
-    return render_template("source_form.html", source=None, error=None,
-                           categories=db.category_names(get_lang()), countries=db.DEFAULT_COUNTRIES,
-                           discover=DISCOVERABLE_FEEDS)
-
-@app.route("/sources/<int:sid>/edit", methods=["GET", "POST"])
-def source_edit(sid):
+    if request.method != "POST":
+        return _render_form({"enabled": 1, "show_excerpt": 0, "show_image": 0, "language": "ar",
+                             "update_frequency_minutes": 30})
+    f = request.form
+    vals = _form_values(f)
+    action = f.get("action", "save")
+    try:
+        validate_url(vals["feed_url"])
+    except FeedError as e:
+        return _render_form(vals, error=e_text(str(e)), can_draft=True) if action != "test" else \
+            _render_form(vals, test_msg=e_text(str(e)), test_ok=False, can_draft=True)
+    if action == "test":
+        ok, msg, count = test_feed(vals["feed_url"])
+        return _render_form(vals, test_msg=("" if ok else e_text(msg)), test_ok=ok, test_count=count, can_draft=not ok)
+    # duplicate check (same feed URL, including deleted sources)
     with db.get_db() as conn:
-        src = conn.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
-        if not src:
-            abort(404)
-        if request.method == "POST":
-            f = request.form
-            freq = max(5, min(1440, f.get("update_frequency_minutes", type=int) or 30))
-            feed_url = f.get("feed_url", "").strip()[:2048]
-            try:
-                validate_url(feed_url)
-            except FeedError as e:
-                return render_template("source_form.html", source=src, error=str(e),
-                                       categories=db.category_names(get_lang()), countries=db.DEFAULT_COUNTRIES)
-            conn.execute(
-                """UPDATE sources SET name=?, feed_url=?, website_url=?, country=?, category=?, language=?,
-                   description=?, license_url=?, logo_url=?, show_excerpt=?, show_image=?, update_frequency_minutes=?, usage_note=?
-                   WHERE id=?""",
-                (f.get("name","").strip()[:200], f.get("feed_url","").strip()[:2048],
-                 f.get("website_url","").strip()[:2048], f.get("country") or None, f.get("category") or None,
-                 f.get("language","ar"), f.get("description","").strip()[:1000],
-                 f.get("license_url","").strip()[:2048] or None, f.get("logo_url","").strip()[:2048] or None,
-                 1 if f.get("show_excerpt") else 0, 1 if f.get("show_image") else 0, freq, sid,
-                 f.get("usage_note","").strip()[:1000] or None))
-            return redirect(url_for("sources_page"))
-    return render_template("source_form.html", source=src, error=None,
-                           categories=db.category_names(get_lang()), countries=db.DEFAULT_COUNTRIES)
+        for r in conn.execute("SELECT id, feed_url, name, deleted_at FROM sources").fetchall():
+            if norm_feed(r["feed_url"]) == norm_feed(vals["feed_url"]):
+                msg = ("هذا المصدر موجود بالفعل في قائمتك." if get_lang() == "ar" else "This source is already in your list.")
+                if r["deleted_at"]:
+                    msg = ("هذا المصدر محذوف سابقًا. استعده من قسم المصادر المحذوفة." if get_lang() == "ar"
+                           else "This source was deleted earlier. Restore it from Deleted sources.")
+                return _render_form(vals, error=msg)
+    draft = action == "draft"
+    if not draft:
+        ok, msg, count = test_feed(vals["feed_url"])
+        if not ok:
+            return _render_form(vals, error=e_text(msg), can_draft=True)
+    with db.get_db() as conn:
+        conn.execute(
+            """INSERT INTO sources (name, feed_url, website_url, country, category, language, description,
+               license_url, logo_url, show_excerpt, show_image, update_frequency_minutes, usage_note, enabled, is_draft)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (vals["name"], vals["feed_url"], vals["website_url"], vals["country"], vals["category"],
+             vals["language"], vals["description"], vals["license_url"], vals["logo_url"], vals["show_excerpt"],
+             vals["show_image"], vals["update_frequency_minutes"], vals["usage_note"],
+             0 if draft else vals["enabled"], 1 if draft else 0))
+    return redirect(url_for("sources_page"))
 
-@app.route("/sources/<int:sid>/toggle")
+def e_text(code):
+    ar = {"invalid_url": "الرابط غير صالح", "scheme_not_allowed": "الرابط يجب أن يبدأ بـ http أو https",
+          "port_not_allowed": "المنفذ غير مسموح", "dns_failed": "تعذر الوصول إلى النطاق",
+          "blocked_ip_range": "عنوان غير مسموح", "malformed_feed": "المحتوى ليس RSS/Atom صالحًا"}
+    en = {"invalid_url": "Invalid URL", "scheme_not_allowed": "URL must start with http or https",
+          "port_not_allowed": "Port not allowed", "dns_failed": "Could not resolve the domain",
+          "blocked_ip_range": "Address not allowed", "malformed_feed": "Content is not a valid RSS/Atom feed"}
+    m = (ar if get_lang() == "ar" else en).get(code)
+    return m or code
+
+@app.route("/sources/<int:sid>/toggle", methods=["POST"])
 def source_toggle(sid):
     with db.get_db() as conn:
-        conn.execute("UPDATE sources SET enabled = 1 - enabled WHERE id=?", (sid,))
-    return redirect(url_for("sources_page"))
+        s = conn.execute("SELECT * FROM sources WHERE id=? AND deleted_at IS NULL", (sid,)).fetchone()
+        if s and not s["is_draft"]:
+            conn.execute("UPDATE sources SET enabled = 1 - enabled WHERE id=?", (sid,))
+    return redirect(request.referrer or url_for("sources_page"))
 
 @app.route("/sources/<int:sid>/favorite")
 def source_favorite(sid):
     with db.get_db() as conn:
-        conn.execute("UPDATE sources SET favorite = 1 - favorite WHERE id=?", (sid,))
+        conn.execute("UPDATE sources SET favorite = 1 - favorite WHERE id=? AND deleted_at IS NULL", (sid,))
     return redirect(request.referrer or url_for("sources_page"))
 
 @app.route("/sources/<int:sid>/delete", methods=["POST"])
 def source_delete(sid):
+    """Soft delete: leaves the user's list and stops syncing. Stored articles are kept (hidden from the
+    feed) so a restore brings everything back. Use /purge for permanent removal."""
     with db.get_db() as conn:
-        conn.execute("DELETE FROM articles WHERE source_id=?", (sid,))
-        conn.execute("DELETE FROM sources WHERE id=?", (sid,))
+        conn.execute("UPDATE sources SET deleted_at=?, enabled=0 WHERE id=? AND deleted_at IS NULL", (now_s(), sid))
+    return redirect(url_for("sources_page") + "#deleted")
+
+@app.route("/sources/<int:sid>/restore", methods=["POST"])
+def source_restore(sid):
+    with db.get_db() as conn:
+        s = conn.execute("SELECT * FROM sources WHERE id=? AND deleted_at IS NOT NULL", (sid,)).fetchone()
+        if s:
+            e = lib.LIB_BY_KEY.get(s["library_key"] or "")
+            if e and e["feed_url"]:   # library source: restore the original library data
+                conn.execute("""UPDATE sources SET deleted_at=NULL, enabled=0, name=?, feed_url=?, website_url=?, country=?,
+                                category=?, language=?, description=?, show_excerpt=?, usage_note=? WHERE id=?""",
+                             (e["name"], e["feed_url"], e["website_url"], e["country"], e["category"], e["language"],
+                              e["description"], e["show_excerpt"], e["usage_note"], sid))
+            else:
+                conn.execute("UPDATE sources SET deleted_at=NULL, enabled=0 WHERE id=?", (sid,))
     return redirect(url_for("sources_page"))
+
+@app.route("/sources/<int:sid>/purge", methods=["POST"])
+def source_purge(sid):
+    """Permanent removal of a source and its stored articles (publisher/owner request)."""
+    with db.get_db() as conn:
+        conn.execute("DELETE FROM articles WHERE source_id=? AND source_id IN (SELECT id FROM sources WHERE deleted_at IS NOT NULL)", (sid,))
+        conn.execute("DELETE FROM sources WHERE id=? AND deleted_at IS NOT NULL", (sid,))
+    return redirect(url_for("sources_page") + "#deleted")
+
+@app.route("/sources/library/<key>/add", methods=["POST"])
+def library_add(key):
+    e = lib.LIB_BY_KEY.get(key)
+    if not e or not e["feed_url"]:
+        abort(404)
+    with db.get_db() as conn:
+        row = conn.execute("SELECT id, deleted_at FROM sources WHERE library_key=?", (key,)).fetchone()
+        if row is None:
+            lib_insert(conn, e)
+        elif row["deleted_at"]:
+            pass
+    if row is not None and row["deleted_at"]:
+        return source_restore(row["id"])
+    return redirect(url_for("sources_page") + "#library")
+
+@app.route("/sources/library/reset", methods=["GET", "POST"])
+def library_reset():
+    """Restore default sources: re-adds missing/deleted library sources (paused) and resets library
+    metadata to the original values. Keeps on/off state, favorites and every custom source."""
+    if request.method == "GET":
+        return render_template("confirm_reset.html")
+    with db.get_db() as conn:
+        for e in lib.LIBRARY:
+            if not e["feed_url"]:
+                continue
+            row = conn.execute("SELECT id, deleted_at FROM sources WHERE library_key=?", (e["key"],)).fetchone()
+            if row is None:
+                lib_insert(conn, e)
+            elif row["deleted_at"]:
+                conn.execute("""UPDATE sources SET deleted_at=NULL, enabled=0, name=?, feed_url=?, website_url=?, country=?,
+                                category=?, language=?, description=?, show_excerpt=?, usage_note=? WHERE id=?""",
+                             (e["name"], e["feed_url"], e["website_url"], e["country"], e["category"], e["language"],
+                              e["description"], e["show_excerpt"], e["usage_note"], row["id"]))
+            else:
+                conn.execute("""UPDATE sources SET name=?, feed_url=?, website_url=?, country=?, category=?, language=?,
+                                description=?, show_excerpt=?, usage_note=? WHERE id=?""",
+                             (e["name"], e["feed_url"], e["website_url"], e["country"], e["category"], e["language"],
+                              e["description"], e["show_excerpt"], e["usage_note"], row["id"]))
+    return redirect(url_for("sources_page"))
+
+@app.route("/sources/<int:sid>/edit", methods=["GET", "POST"])
+def source_edit(sid):
+    with db.get_db() as conn:
+        src = conn.execute("SELECT * FROM sources WHERE id=? AND deleted_at IS NULL", (sid,)).fetchone()
+        if not src:
+            abort(404)
+        src = dict(src)
+    def form(vals, **kw):
+        return render_template("source_form.html", source=vals, error=kw.get("error"), test_msg=kw.get("test_msg"),
+                               test_ok=kw.get("test_ok"), test_count=kw.get("test_count"), can_draft=False,
+                               categories=db.category_names(get_lang()), countries=db.DEFAULT_COUNTRIES, is_new=False)
+    if request.method == "POST":
+        vals = _form_values(request.form)
+        vals["is_draft"] = src["is_draft"]
+        try:
+            validate_url(vals["feed_url"])
+        except FeedError as e:
+            return form(vals, error=e_text(str(e)))
+        if request.form.get("action") == "test":
+            ok, msg, count = test_feed(vals["feed_url"])
+            return form(vals, test_msg=("" if ok else e_text(msg)), test_ok=ok, test_count=count)
+        with db.get_db() as conn:
+            for r in conn.execute("SELECT id, feed_url FROM sources WHERE id != ?", (sid,)).fetchall():
+                if norm_feed(r["feed_url"]) == norm_feed(vals["feed_url"]):
+                    return form(vals, error=("هذا الرابط مستخدم في مصدر آخر." if get_lang() == "ar" else "This feed URL is used by another source."))
+        is_draft = src["is_draft"]
+        enabled = vals["enabled"]
+        if is_draft or norm_feed(vals["feed_url"]) != norm_feed(src["feed_url"]):
+            ok, msg, count = test_feed(vals["feed_url"])
+            if not ok:
+                if not is_draft:
+                    return form(vals, error=e_text(msg))
+                enabled = 0       # stays a draft until a test passes
+            else:
+                is_draft = 0
+        with db.get_db() as conn:
+            conn.execute(
+                """UPDATE sources SET name=?, feed_url=?, website_url=?, country=?, category=?, language=?,
+                   description=?, license_url=?, logo_url=?, show_excerpt=?, show_image=?, update_frequency_minutes=?,
+                   usage_note=?, enabled=?, is_draft=?, etag=CASE WHEN feed_url=? THEN etag ELSE NULL END WHERE id=?""",
+                (vals["name"], vals["feed_url"], vals["website_url"], vals["country"], vals["category"],
+                 vals["language"], vals["description"], vals["license_url"], vals["logo_url"], vals["show_excerpt"],
+                 vals["show_image"], vals["update_frequency_minutes"], vals["usage_note"], enabled, is_draft,
+                 vals["feed_url"], sid))
+        return redirect(url_for("sources_page"))
+    return form(src)
 
 @app.route("/sources/<int:sid>/test")
 def source_test(sid):
@@ -393,6 +614,15 @@ def source_sync(sid):
         src = conn.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
     if not src:
         abort(404)
+    if src["deleted_at"] or src["is_draft"] or not src["enabled"]:
+        return render_template("test_result.html", ok=False, msg="inactive_source", count=0, src=src, synced=True)
+    last = src["last_synced_at"]
+    if last:
+        try:
+            if (datetime.utcnow() - datetime.strptime(last[:19], "%Y-%m-%dT%H:%M:%S")).total_seconds() < 60:
+                return render_template("test_result.html", ok=True, msg="rate_limited", count=0, src=src, synced=True)
+        except ValueError:
+            pass
     res = sync_source(dict(src))
     return render_template("test_result.html", ok=res.get("status") in ("ok","not_modified"),
                            msg=res.get("status",""), count=res.get("added",0), src=src, synced=True)

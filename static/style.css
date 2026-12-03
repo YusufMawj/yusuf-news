@@ -117,3 +117,15 @@ h1 { font-size: 1.4rem; } h2 { font-size: 1.15rem; margin-top: .2rem; }
 
 .discover-list { display: flex; flex-direction: column; gap: .6rem; margin-bottom: 1rem; }
 .discover-note { margin: .2rem 0 0; }
+/* source library / management */
+.filters{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:1rem 0}
+.filters input,.filters select{flex:1 1 140px;min-width:0}
+.lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.75rem}
+.lib-item{display:flex;flex-direction:column;gap:.35rem}
+.lib-item form{margin-top:auto}
+.welcome{border-inline-start:4px solid var(--accent,#c0392b);margin-bottom:1rem}
+.badge.st-active{background:#1e8e3e;color:#fff}.badge.st-paused{background:#7a7a7a;color:#fff}
+.badge.st-draft{background:#b26a00;color:#fff}.badge.st-unavailable{background:#a32020;color:#fff}
+.source-actions form{display:inline}
+.note.ok{color:#1e8e3e}
+h2[id]{margin-top:2rem;scroll-margin-top:4rem}

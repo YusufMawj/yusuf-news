@@ -49,3 +49,12 @@ custom categories from admin, complaint submission and admin status workflow, ad
 - Trending Topics is simple keyword frequency from the last 48h of collected headlines,
   labeled in the UI as platform-generated analysis.
 - Admin uses a single shared token (no per-user admin accounts).
+
+## Sources library (Dec 3, 2026, local, SQLite)
+Scripted run of 32 checks, all pass: first-run seeding (21 paused, none active), activate and
+receive news, disable stops fetching and keeps old news, soft delete keeps articles, restore from
+library with original data, unavailable sources cannot be added, add valid feed, duplicate
+(including trailing-slash variant and library feed) rejected, invalid feed rejected with
+draft option, draft never fetched, reload/re-init does not reseed, restore-defaults keeps custom
+sources, edit does not alter the library, permanent delete. Visual check: desktop and mobile
+Arabic RTL. NOT tested: Postgres (Neon) migration path, English UI of the new page, tablet width.
