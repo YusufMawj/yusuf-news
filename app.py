@@ -654,13 +654,22 @@ def admin_required(fn):
         return fn(*a, **kw)
     return wrapper
 
+@app.before_request
+def protect_source_management():
+    """Source management (list, add, edit, enable, delete, library) needs the admin token."""
+    if request.path.startswith("/sources") and not session.get("is_admin"):
+        return redirect(url_for("admin_login", next=request.path if request.method == "GET" else "/sources"))
+
+def _safe_next(n):
+    return n if n and n.startswith("/") and not n.startswith("//") and "\\" not in n else None
+
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
     error = None
     if request.method == "POST":
         if ADMIN_TOKEN and request.form.get("token") == ADMIN_TOKEN:
             session["is_admin"] = True
-            return redirect(url_for("admin_dashboard"))
+            return redirect(_safe_next(request.args.get("next")) or url_for("admin_dashboard"))
         error = "invalid"
     return render_template("admin_login.html", error=error, configured=bool(ADMIN_TOKEN))
 

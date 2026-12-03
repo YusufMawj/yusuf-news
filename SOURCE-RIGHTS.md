@@ -43,6 +43,9 @@ recorded next to the deploy approval and must hold before anything is deployed.
 - Deleting a source soft-deletes it (hidden, restorable); "Delete permanently" removes it and
   its stored articles on request.
 
+- Release approval: owner said "do the best and publish" (Dec 3 09:15). Chosen: ship preloaded-but-paused;
+  source management (/sources*) requires the admin token, so visitors cannot add, enable or delete sources.
+
 ## Approval record
 - Deploy approval by the owner: PENDING (he reviews in the morning; nothing deployed).
 - This file, TESTING.md, COPYRIGHT.md and SECURITY.md ship with the code.
